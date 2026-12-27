@@ -1,0 +1,76 @@
+namespace jsonstride
+
+// Work with byte ranges so numbers and escapes survive selection.
+priv fn lookup(src: [u8], path: [u8], compact: bool, mut dst: [u8]) -> i32 fails { std.json.Bad } {
+    let offset: u64 = 0
+    let end = src.len
+    let check = std.json.Cursor.new(src)
+    check.skip_value()?
+    if !check.at_end() { return -1 }
+    let at: u64 = 0
+    let levels: u64 = 0
+    while at < path.len {
+        if path[at] != 47 || levels == 128 { return -3 }
+        levels += 1
+        at += 1
+        let token = std.bytes.Bytes.new()
+        while at < path.len && path[at] != 47 {
+            if path[at] == 126 {
+                at += 1
+                if at == path.len { return -3 }
+                if path[at] == 48 { token.push_byte(126) }
+                else if path[at] == 49 { token.push_byte(47) }
+                else { return -3 }
+            } else { token.push_byte(path[at]) }
+            at += 1
+        }
+        let cursor = std.json.Cursor.new(src[offset..end])
+        if cursor.kind()? == std.json.Kind.Array {
+            let digits = token.view_of()
+            if digits.len == 0 || (digits.len > 1 && digits[0] == 48) { return -3 }
+            let index: u64 = 0
+            for i in 0..digits.len {
+                if digits[i] < 48 || digits[i] > 57 || index > src.len { return -3 }
+                index = index * 10 + digits[i].to_u64() - 48
+            }
+            let child = cursor.index(index)?
+            offset += child.offset()
+            let item = child.raw()?
+            end = offset + item.len
+        } else if cursor.kind()? == std.json.Kind.Object {
+            let key = std.text.from_utf8_lossy(token)
+            let child = cursor.field(key)?
+            offset += child.offset()
+            let item = child.raw()?
+            end = offset + item.len
+        } else { return -3 }
+    }
+    let selected = std.json.Cursor.new(src[offset..end])
+    let raw = selected.raw()?
+    let used: u64 = 0
+    let inside = false
+    let escape = false
+    for i in 0..raw.len {
+        let b = raw[i]
+        if !compact || inside || b > 32 {
+            if dst.len != 0 {
+                if used >= dst.len { return -2 }
+                dst[used] = b
+            }
+            used += 1
+        }
+        if escape { escape = false }
+        else if b == 92 { escape = true }
+        else if b == 34 { inside = !inside }
+    }
+    used.to_i32()
+}
+
+@export("js_select")
+pub fn select_json(src: [u8], path: [u8], compact: u8, mut dst: [u8]) -> i32 {
+    if src.len == 0 || src.len > 4194304 || path.len > 16384 ||
+       !std.bytes.is_valid_utf8(src) || !std.bytes.is_valid_utf8(path) { return -1 }
+    try { lookup(src,path,compact != 0,mut dst)? } catch {
+        std.json.Bad { at: _, field: _, expected: _, found: _ } => -1
+    }
+}

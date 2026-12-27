@@ -1,0 +1,15 @@
+namespace jsonstride
+
+test "walk through escaped key and array" {
+    let out = Vec.filled<u8>(128, 0)
+    assert select_json("{\"a/b\":[1,{\"~\":42}]}","/a~1b/1/~0",1,mut out) == 2
+    assert out[0] == 52 && out[1] == 50
+    assert select_json("[1]","/00",1,mut out) < 0
+    assert select_json("[1,2] extra","",1,mut out) < 0
+}
+
+test "keep spaces inside a quoted string" {
+    let out = Vec.filled<u8>(128, 0)
+    assert select_json("[ \"a b\" ]","",1,mut out) == 7
+    assert select_json("{}","/missing",1,mut out) < 0
+}
