@@ -4,6 +4,18 @@ Select nested values with JSON Pointer and compact JSON without rounding large i
 
 [Live example](https://bloodstride-labs.vercel.app/jsonstride) · [C header](jsonstride.h) · [Kernel](native/lib.blood) · [Contribute](CONTRIBUTING.md)
 
+## Extract columns from newline-delimited JSON without rounding IDs
+
+Project nested log fields into a table of exact JSON tokens. Keep per-line diagnostics for invalid records and distinguish a missing path from an explicit null.
+
+~~~sh
+node tools/project.mjs examples/input.ndjson /order/id /status
+~~~
+
+Run from the repository root with Node.js 22 or newer. The result goes to standard output. Redirect it to a new file to use it in another tool. The command accepts regular files up to 8 MiB. Supply one or more JSON Pointer paths. A JSON null appears as the string "null" in tokens. A missing or inapplicable path is a null slot. Blank lines are skipped. Inspect errors before using partial results. Limit each line to 4 MiB, the projection to 500,000 cells and selected token data to 32 MiB.
+
+Import the named function `run` from `./tools/project.mjs` for programmatic use. See [the workflow tests](tests/workflow.mjs) for input and output examples.
+
 ## Quickstart
 
 Use Node 22 or newer. The WebAssembly module is included.
