@@ -116,3 +116,7 @@ Import transform from the workflow entry point. Call `transform(byteChunks,{id:'
 ## Edit selected JSON values without reserializing the file
 
 Call `api.replace(text,[{path:'/invoice/paid',expected:'false',value:'true'}])`. Paths use JSON Pointer. Values and optional expected tokens use raw JSON syntax, so large integers and untouched whitespace survive. Blood resolves all paths against the original document. Missing paths, stale expectations, invalid JSON and overlapping edits reject the entire operation. Use up to 32 nonoverlapping replacements and a 4 MiB result. Use unique object keys and verify the returned string before saving it.
+
+## Validate records without changing number precision
+
+From the workflow entry point, iterate `validateStream(chunks,[{path:'/id',type:'number'},{path:'/note',type:'string',optional:true,nullable:true}])`. Rules use distinct pointers and string, number, array, boolean or object types. Optional allows missing paths and nullable allows explicit null. Accepted tokens retain their original spelling. Rejected rows report line numbers and expected and actual kinds without returning field values. Use maxRejects to cap the number of rejected records. This validates selected fields, not a full JSON Schema.

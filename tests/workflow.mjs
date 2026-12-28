@@ -38,3 +38,16 @@ import {transform} from '../tools/project.mjs'
   assert.equal(result[2].json,'{"id":1e+02,"alias":1e+02}')
   await assert.rejects(async()=>{for await(const row of transform([new TextEncoder().encode('{}')],mapped,{missing:'reject',strict:true}))void row},/Missing/)
 }
+
+import {validateStream} from '../tools/project.mjs'
+{
+  const rules=[{path:'/id',type:'number'},{path:'/tag',type:'string',nullable:true},{path:'/extra',type:'array',optional:true}]
+  const input=new TextEncoder().encode('{"id":9007199254740993,"tag":null}\n{"id":"sensitive","extra":null}\nbad\n{"id":1,"tag":"ok"}')
+  const result=[]
+  for await(const row of validateStream([input],rules))result.push(row)
+  assert.deepEqual(result[0].tokens,['9007199254740993','null',null])
+  assert.deepEqual(result[1].errors.map(x=>x.actual),['string','missing','null'])
+  assert.ok(!JSON.stringify(result[1]).includes('sensitive'))
+  assert.equal(result[3].line,4)
+  await assert.rejects(async()=>{for await(const row of validateStream([input],rules,{maxRejects:1}))void row},/line 3/)
+}

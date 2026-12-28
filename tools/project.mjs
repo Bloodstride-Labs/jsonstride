@@ -100,3 +100,39 @@ export async function* transform(chunks,mapping,{missing='null',...options}={}){
     }else yield {line:item.line,json:'{'+columns.join(',')+'}'}
   }
 }
+
+// Inspect token kinds without parsing numeric values into floating point.
+export async function* validateStream(chunks,fields,{maxBytes=4194304,maxRejects=Infinity}={}){
+  const kinds=['string','number','boolean','object','array']
+  if(!Array.isArray(fields)||!fields.length||fields.length>32||
+     (maxRejects!==Infinity&&(!Number.isSafeInteger(maxRejects)||maxRejects<0)))
+    throw RangeError('Expected 1 to 32 field rules and a nonnegative rejection budget')
+  const rules=Array.from(fields,({path,type,optional=false,nullable=false})=>{
+    if(typeof path!=='string'||!kinds.includes(type)||typeof optional!=='boolean'||typeof nullable!=='boolean')
+      throw TypeError('Invalid field rule')
+    return {path,type,optional,nullable}
+  })
+  function kind(token){
+    if(token===null)return 'missing'
+    if(token==='null')return 'null'
+    if(token[0]==='"')return 'string'
+    if(token[0]==='{')return 'object'
+    if(token[0]==='[')return 'array'
+    if(token==='true'||token==='false')return 'boolean'
+    return 'number'
+  }
+  let rejected=0
+  for await(const item of stream(chunks,rules.map(r=>r.path),{raw:true,maxBytes})){
+    const errors=[]
+    if(item.error)errors.push({reason:item.error})
+    else rules.forEach(({path,type,optional,nullable},i)=>{
+      const actual=kind(item.tokens[i])
+      if(actual===type||optional&&actual==='missing'||nullable&&actual==='null')return
+      errors.push({path,expected:type,actual})
+    })
+    if(errors.length){
+      if(++rejected>maxRejects)throw RangeError('Rejection budget exceeded at line '+item.line)
+      yield {line:item.line,errors}
+    }else yield {line:item.line,tokens:item.tokens}
+  }
+}
