@@ -112,3 +112,7 @@ Compile once with `const read = api.compile(['/order/id','/order/total'])` and c
 ## Reshape NDJSON while preserving numeric spelling
 
 Import transform from the workflow entry point. Call `transform(byteChunks,{id:'/event/id',payload:'/event/body'},{missing:'reject'})` as an async iterator. Each result carries its source line and a JSON string or an error. Duplicate source paths share one compiled lookup. Write the string directly to retain large integers and decimal spelling. Missing paths become null by default, or choose omit or reject. Explicit JSON null survives all three policies. Strict mode stops on the first rejection. The source record limit is 4 MiB and projected lines are capped at 32 MiB.
+
+## Edit selected JSON values without reserializing the file
+
+Call `api.replace(text,[{path:'/invoice/paid',expected:'false',value:'true'}])`. Paths use JSON Pointer. Values and optional expected tokens use raw JSON syntax, so large integers and untouched whitespace survive. Blood resolves all paths against the original document. Missing paths, stale expectations, invalid JSON and overlapping edits reject the entire operation. Use up to 32 nonoverlapping replacements and a 4 MiB result. Use unique object keys and verify the returned string before saving it.

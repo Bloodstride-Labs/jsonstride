@@ -31,3 +31,13 @@ console.log('Jsonstride checks passed')
   assert.throws(()=>run('{"a":[1]} trailing'))
   assert.throws(()=>lib.compile(['/bad~2']))
 }
+
+{
+  const src=' { "é": 9007199254740993, "a/b": [1.00, true] } '
+  const changed=lib.replace(src,[{path:'/a~1b/1',expected:'true',value:'null'},{path:'/é',value:'1e+12'}])
+  assert.equal(changed,' { "é": 1e+12, "a/b": [1.00, null] } ')
+  assert.throws(()=>lib.replace(src,[{path:'/é',expected:'0',value:'1'}]),/Stale/)
+  assert.throws(()=>lib.replace(src,[{path:'/a~1b',value:'[]'},{path:'/a~1b/0',value:'1'}]),/overlap/)
+  assert.throws(()=>lib.replace(src,[{path:'/missing',value:'1'}]))
+  assert.throws(()=>lib.replace(src,[{path:'/é',value:'invalid'}]))
+}
