@@ -25,6 +25,31 @@ console.log(lib.select(doc, '/orders/0/id')) // '9007199254740993'
 console.log(lib.compact('[ 1, "a b" ]')) // '[1,"a b"]'
 ```
 
+### Read a large integer exactly
+
+Keep the selected token as text until you know its type. Converting
+`9007199254740993` through Number rounds it. Only pass a bare integer to
+BigInt. A quoted identifier still includes its JSON quotes.
+
+Save this as `check-example.mjs` at the repository root and run
+`node check-example.mjs`.
+
+```js
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {createJsonstride} from './web/jsonstride.mjs'
+const lib = await createJsonstride(await readFile('./web/jsonstride.wasm'))
+const doc = '{"number":9007199254740993,"label":"9007199254740993"}'
+const token = lib.select(doc, '/number')
+const quoted = lib.select(doc, '/label')
+const integer = /^-?(?:0|[1-9][0-9]*)$/
+assert.match(token, integer)
+assert.equal(BigInt(token), 9007199254740993n)
+assert.doesNotMatch(quoted, integer)
+assert.equal(quoted, '"9007199254740993"')
+assert.equal(JSON.parse(quoted), token)
+```
+
 ## Input and error handling
 
 select(text, pointer, compact) returns JSON text. Numbers and escapes retain their spelling. Use ~1 for a slash and ~0 for a tilde in a key. Array indexes start at zero and may not have leading zeros. The first duplicate object key wins. The full document must be valid. Input is limited to 4 MiB, with at most 128 pointer segments and 16 KiB of pointer text. URI fragments are unsupported.
