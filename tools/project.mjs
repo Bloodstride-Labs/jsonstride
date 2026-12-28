@@ -136,3 +136,35 @@ export async function* validateStream(chunks,fields,{maxBytes=4194304,maxRejects
     }else yield {line:item.line,tokens:item.tokens}
   }
 }
+
+export async function auditStream(chunks,paths,{maxBytes=4194304,samples=5,signal}={}){
+  if(!Number.isInteger(samples)||samples<0||samples>100)throw RangeError('Expected 0 to 100 diagnostic line numbers')
+  if(!Array.isArray(paths))throw TypeError('Expected pointers')
+  const requested=paths.slice()
+  const fields=requested.map(path=>({path,counts:{missing:0,null:0,string:0,number:0,boolean:0,array:0,object:0},
+    firstChange:null,firstKind:null,missingLines:[]}))
+  let valid=0,rejected=0
+  const failures=[]
+  signal?.throwIfAborted()
+  for await(const item of stream(chunks,requested,{maxBytes,raw:true})){
+    signal?.throwIfAborted()
+    if(item.error){
+      rejected++
+      if(failures.length<samples)failures.push({line:item.line,reason:item.error})
+      continue
+    }
+    valid++
+    for(let i=0;i<fields.length;i++){
+      const f=fields[i],value=item.tokens[i]
+      const type=value===null?'missing':value==='null'?'null':value[0]==='"'?'string':
+        value[0]==='['?'array':value[0]==='{'?'object':
+        value==='true'||value==='false'?'boolean':'number'
+      f.counts[type]++
+      if(type==='missing'&&f.missingLines.length<samples)f.missingLines.push(item.line)
+      if(type==='missing'||type==='null')continue
+      f.firstKind??=type
+      if(type!==f.firstKind&&!f.firstChange)f.firstChange={line:item.line,kind:type}
+    }
+  }
+  return {valid,rejected,failures,fields}
+}

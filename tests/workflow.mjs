@@ -51,3 +51,14 @@ import {validateStream} from '../tools/project.mjs'
   assert.equal(result[3].line,4)
   await assert.rejects(async()=>{for await(const row of validateStream([input],rules,{maxRejects:1}))void row},/line 3/)
 }
+
+import {auditStream} from '../tools/project.mjs'
+{
+  const raw=new TextEncoder().encode('{"x":null}\n{"x":9007199254740993}\n{}\n\nwrong\n{"x":"private"}\n{}')
+  const r=await auditStream([raw],['/x'],{samples:1})
+  assert.deepEqual([r.valid,r.rejected,r.failures[0].line],[5,1,5])
+  assert.deepEqual(r.fields[0].firstChange,{line:6,kind:'string'})
+  assert.deepEqual(r.fields[0].missingLines,[3])
+  assert.deepEqual([r.fields[0].counts.missing,r.fields[0].counts.null],[2,1])
+  assert.ok(!JSON.stringify(r).includes('private'))
+}
