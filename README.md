@@ -120,3 +120,7 @@ Call `api.replace(text,[{path:'/invoice/paid',expected:'false',value:'true'}])`.
 ## Validate records without changing number precision
 
 From the workflow entry point, iterate `validateStream(chunks,[{path:'/id',type:'number'},{path:'/note',type:'string',optional:true,nullable:true}])`. Rules use distinct pointers and string, number, array, boolean or object types. Optional allows missing paths and nullable allows explicit null. Accepted tokens retain their original spelling. Rejected rows report line numbers and expected and actual kinds without returning field values. Use maxRejects to cap the number of rejected records. This validates selected fields, not a full JSON Schema.
+
+## Audit NDJSON field drift
+
+Use `await auditStream(chunks,['/id','/user/name'],{samples:5})` from the workflow entry point. One compiled Blood pointer plan drives the feed. Each field reports missing and null counts separately, token kinds, the first non-null type change and bounded missing-line samples. Invalid records have separate rejection counts. Blank lines are ignored but physical line numbers remain intact. No source field values appear in the report.
