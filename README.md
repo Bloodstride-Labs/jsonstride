@@ -108,3 +108,7 @@ Import stream from the workflow module and pass a Node file stream plus JSON poi
 ## Reuse a JSON Pointer plan
 
 Compile once with `const read = api.compile(['/order/id','/order/total'])` and call `read(jsonText)` for each document. The Blood kernel validates the document once and resolves shared prefixes once. It can scan sibling fields separately. Success returns status 0, original token text and half-open UTF-8 byte offsets. Negative status and null raw indicate a lookup failure. A JSON null is returned as the string `null`. Malformed documents throw. Plans support 1–32 paths, up to 128 levels each, and documents up to 4 MiB.
+
+## Reshape NDJSON while preserving numeric spelling
+
+Import transform from the workflow entry point. Call `transform(byteChunks,{id:'/event/id',payload:'/event/body'},{missing:'reject'})` as an async iterator. Each result carries its source line and a JSON string or an error. Duplicate source paths share one compiled lookup. Write the string directly to retain large integers and decimal spelling. Missing paths become null by default, or choose omit or reject. Explicit JSON null survives all three policies. Strict mode stops on the first rejection. The source record limit is 4 MiB and projected lines are capped at 32 MiB.

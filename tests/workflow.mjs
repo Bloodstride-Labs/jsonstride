@@ -26,3 +26,15 @@ for(let i=0;i<=bytes.length;i++){
 await assert.rejects(read([bytes],{strict:true}),/Line 2/)
 assert.equal((await read([bytes],{maxBytes:3}))[0].error,'record too large')
 assert.equal((await read([Uint8Array.of(255)]))[0].error,'invalid UTF-8')
+
+import {transform} from '../tools/project.mjs'
+{
+  const data=[new TextEncoder().encode('{"a":{"n":9007199254740993,"b":null}}\nbad\n{"a":{"n":1e+02}}')]
+  const mapped={id:'/a/n',alias:'/a/n',name:'/a/b'}
+  const result=[]
+  for await(const row of transform(data,mapped,{missing:'omit'}))result.push(row)
+  assert.equal(result[0].json,'{"id":9007199254740993,"alias":9007199254740993,"name":null}')
+  assert.equal(result[1].error,'invalid JSON')
+  assert.equal(result[2].json,'{"id":1e+02,"alias":1e+02}')
+  await assert.rejects(async()=>{for await(const row of transform([new TextEncoder().encode('{}')],mapped,{missing:'reject',strict:true}))void row},/Missing/)
+}
