@@ -13,3 +13,10 @@ test "keep spaces inside a quoted string" {
     assert select_json("[ \"a b\" ]","",1,mut out) == 7
     assert select_json("{}","/missing",1,mut out) < 0
 }
+
+test "reuse a parent and report missing fields" {
+    let plan: Vec<i32> = [-1,2,0,4,0,6]
+    let spans = Vec.filled<i32>(6,0)
+    assert project("{\"a\":[12]}","/a/0/1",plan,mut spans)==3
+    assert spans[2]==6 && spans[3]==8 && spans[4]<0
+}

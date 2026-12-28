@@ -102,3 +102,7 @@ The workflow subpath exports run for the file workflow. Use `python tests/packag
 ## Stream NDJSON with backpressure
 
 Import stream from the workflow module and pass a Node file stream plus JSON pointers, for example `for await (const row of stream(createReadStream('events.ndjson'), ['/id'])) console.log(row)`. Each nonblank record yields a physical line number with either exact tokens or a diagnostic. A final newline is optional. Supply {strict:true} to stop on the first error. maxBytes defaults to 4 MiB including any carriage return. Oversized lines are skipped without accumulating their remaining bytes. Previously yielded results remain provisional until the stream completes.
+
+## Reuse a JSON Pointer plan
+
+Compile once with `const read = api.compile(['/order/id','/order/total'])` and call `read(jsonText)` for each document. The Blood kernel validates the document once and resolves shared prefixes once. It can scan sibling fields separately. Success returns status 0, original token text and half-open UTF-8 byte offsets. Negative status and null raw indicate a lookup failure. A JSON null is returned as the string `null`. Malformed documents throw. Plans support 1–32 paths, up to 128 levels each, and documents up to 4 MiB.

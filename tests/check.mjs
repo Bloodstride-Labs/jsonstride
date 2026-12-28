@@ -16,3 +16,18 @@ for(let i=0;i<200;i++){
 }
 
 console.log('Jsonstride checks passed')
+
+{
+  const paths=['','/a','/a/0','/a/1','/a/2','/a/3','/a~1b/','/a/0']
+  const run=lib.compile(paths)
+  for(const input of [' {"a": [ 12345678901234567890, "a\\tb",null ], "a/b":{"":0}} ', '{"a":[true]}']){
+    const result=run(input)
+    paths.forEach((key,i)=>{
+      let value=null
+      try{value=lib.select(input,key)}catch{}
+      assert.equal(result[i].raw,value)
+    })
+  }
+  assert.throws(()=>run('{"a":[1]} trailing'))
+  assert.throws(()=>lib.compile(['/bad~2']))
+}
