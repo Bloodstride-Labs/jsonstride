@@ -74,3 +74,98 @@ pub fn select_json(src: [u8], path: [u8], compact: u8, mut dst: [u8]) -> i32 {
         std.json.Bad { at: _, field: _, expected: _, found: _ } => -1
     }
 }
+
+// Resolve one edge in a prefix plan after validating the document once.
+priv fn descend(src: [u8], path: [u8], mut span: [i32]) -> i32 fails { std.json.Bad } {
+    let offset: u64 = 0
+    let end = src.len
+
+    let at: u64 = 0
+    let levels: u64 = 0
+    while at < path.len {
+        if path[at] != 47 || levels == 128 { return -3 }
+        levels += 1
+        at += 1
+        let token = std.bytes.Bytes.new()
+        while at < path.len && path[at] != 47 {
+            if path[at] == 126 {
+                at += 1
+                if at == path.len { return -3 }
+                if path[at] == 48 { token.push_byte(126) }
+                else if path[at] == 49 { token.push_byte(47) }
+                else { return -3 }
+            } else { token.push_byte(path[at]) }
+            at += 1
+        }
+        let cursor = std.json.Cursor.new(src[offset..end])
+        if cursor.kind()? == std.json.Kind.Array {
+            let digits = token.view_of()
+            if digits.len == 0 || (digits.len > 1 && digits[0] == 48) { return -3 }
+            let index: u64 = 0
+            for i in 0..digits.len {
+                if digits[i] < 48 || digits[i] > 57 || index > src.len { return -3 }
+                index = index * 10 + digits[i].to_u64() - 48
+            }
+            let child = cursor.index(index)?
+            offset += child.offset()
+            let item = child.raw()?
+            end = offset + item.len
+        } else if cursor.kind()? == std.json.Kind.Object {
+            let key = std.text.from_utf8_lossy(token)
+            let child = cursor.field(key)?
+            offset += child.offset()
+            let item = child.raw()?
+            end = offset + item.len
+        } else { return -3 }
+    }
+    while offset < end && src[offset] <= 32 { offset += 1 }
+    while end > offset && src[end-1] <= 32 { end -= 1 }
+    span[0] = offset.to_i32()
+    span[1] = end.to_i32()
+    1
+}
+priv fn valid_document(src: [u8]) -> bool fails { std.json.Bad } {
+    let check = std.json.Cursor.new(src)
+    check.skip_value()?
+    check.at_end()
+}
+
+@export("js_project")
+pub fn project(src: [u8], paths: [u8], plan: [i32], mut spans: [i32]) -> i32 {
+    if src.len == 0 || src.len > 4194304 || paths.len > 524288 || plan.len%2 != 0 ||
+       plan.len > 8192 || spans.len < plan.len || !std.bytes.is_valid_utf8(src) { return -1 }
+    let ok = try { valid_document(src)? } catch {
+        std.json.Bad { at: _, field: _, expected: _, found: _ } => false
+    }
+    if !ok { return -1 }
+    let start: u64 = 0
+    for i in 0..plan.len/2 {
+        let parent = plan[i*2]
+        let stop = plan[i*2+1]
+        if parent < -1 || parent >= i.to_i32() || stop < 0 ||
+           stop.to_u64() < start || stop.to_u64() > paths.len { return -2 }
+        let edge = paths[start..stop.to_u64()]
+        if !std.bytes.is_valid_utf8(edge) { return -2 }
+        start = stop.to_u64()
+        let lo: i32 = 0
+        let hi = src.len.to_i32()
+        if parent >= 0 {
+            lo = spans[parent.to_u64()*2]
+            hi = spans[parent.to_u64()*2+1]
+        }
+        let status: i32 = -1
+        if lo >= 0 {
+            status = try { descend(src[lo.to_u64()..hi.to_u64()],edge,mut spans[2*i..2*i+2])? } catch {
+                std.json.Bad { at: _, field: _, expected: _, found: _ } => -1
+            }
+        }
+        if status < 0 {
+            spans[2*i] = status
+            spans[2*i+1] = status
+        } else {
+            spans[2*i] += lo
+            spans[2*i+1] += lo
+        }
+    }
+    (plan.len/2).to_i32()
+}

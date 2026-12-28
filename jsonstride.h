@@ -22,6 +22,7 @@
 extern "C" {
 #endif
 
+extern int32_t js_project(const uint8_t *src_ptr, size_t src_len, const uint8_t *paths_ptr, size_t paths_len, const int32_t *plan_ptr, size_t plan_len, int32_t *spans_ptr, size_t spans_len);
 extern int32_t js_select(const uint8_t *src_ptr, size_t src_len, const uint8_t *path_ptr, size_t path_len, uint8_t compact, uint8_t *dst_ptr, size_t dst_len);
 
 /* Embedding runtime: a foreign thread registers its exit hook (its arena is adopted
