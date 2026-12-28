@@ -4,6 +4,13 @@ Select nested values with JSON Pointer and compact JSON without rounding large i
 
 [Live example](https://bloodstride-labs.vercel.app/jsonstride) · [C header](jsonstride.h) · [Kernel](native/lib.blood) · [Contribute](CONTRIBUTING.md)
 
+
+**[Open the workbench · Extract fields from JSON logs](https://jsonstride.vercel.app/workbench/)**
+
+Turn newline-delimited events into an exact-token table. Keep identifiers larger than JavaScript’s safe integer range and locate invalid records. Paste one JSON document per line. Use one JSON Pointer per field. A dash means the path was missing. The JSON null token is shown literally. Limit 1 MiB.
+
+For a local preview, run `python -m http.server 8000 --bind 127.0.0.1 --directory web` from this checkout and open [the local workbench](http://127.0.0.1:8000/workbench/). Run `node tests/workbench.mjs` to exercise the sample and error cases.
+
 ## Extract columns from newline-delimited JSON without rounding IDs
 
 Project nested log fields into a table of exact JSON tokens. Keep per-line diagnostics for invalid records and distinguish a missing path from an explicit null.
