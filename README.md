@@ -14,6 +14,18 @@ Turn newline-delimited events into an exact-token table. Keep identifiers larger
 
 For a local preview, run `python -m http.server 8000 --bind 127.0.0.1 --directory web` from this checkout and open [the local workbench](http://127.0.0.1:8000/workbench/). Run `node tests/workbench.mjs` to exercise the sample and error cases.
 
+## JSON field projection benchmark
+
+234 USGS records · 6 candidate paths · 3 output fields. On this workload, Jsonstride delivered **1.21× the throughput of JSON.parse + stringify** and 8.60× that of the previous build. It finished ahead of the reference in 72 of 90 rotating-order rounds.
+
+| Implementation | Median per pass |
+| --- | ---: |
+| Jsonstride | 2.980 ms |
+| JSON.parse + stringify | 3.615 ms |
+| Previous Jsonstride | 25.634 ms |
+
+Jsonstride reads NDJSON bytes and preserves numeric tokens. The JavaScript reference starts from decoded text, parses each record, selects the fields and serializes the result. Both returned the same values on this feed. Results are specific to these inputs on a Windows x64 laptop with an Intel Core i5-13420H. [Reproduce the benchmark and inspect all samples](https://github.com/Bloodstride-Labs/.github/tree/main/benchmarks/field/optimized).
+
 ## Extract columns from newline-delimited JSON without rounding IDs
 
 Project nested log fields into a table of exact JSON tokens. Keep per-line diagnostics for invalid records and distinguish a missing path from an explicit null.
