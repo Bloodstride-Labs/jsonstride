@@ -20,3 +20,17 @@ test "reuse a parent and report missing fields" {
     assert project("{\"a\":[12]}","/a/0/1",plan,mut spans)==3
     assert spans[2]==6 && spans[3]==8 && spans[4]<0
 }
+
+test "walk requested siblings and preserve missing status" {
+    let spans = Vec.filled<i32>(8,99)
+    let plan: Vec<i32> = [-1,2,0,4,0,6,-1,8]
+    assert project("{\"a\":{\"b\":42,\"c\":null}}","/a/b/c/d",plan,mut spans)==4
+    assert spans[2]==10 && spans[3]==12 && spans[4]==17 && spans[5]==21
+    assert spans[6]==-1 && spans[7]==-1
+    assert project("{\"a\":{},\"x\":[1,]}","/a/b/c/d",plan,mut spans)==-1
+    let twins: Vec<i32> = [-1,2,-1,4]
+    assert project("{\"a\":1}","/a/a",twins,mut spans)==2
+    assert spans[0]==spans[2] && spans[1]==spans[3]
+    let bad: Vec<u8> = [34,255,34]
+    assert project(bad,"/a/a",twins,mut spans)==-1
+}

@@ -24,49 +24,70 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
 
 // Backpressure follows the consumer. Only one record and the current chunk
 // are retained. Oversize records are discarded until the next newline.
-export async function* stream(chunks,paths,{strict=false,maxBytes=4194304,raw=false}={}){
+export function stream(chunks,paths,options){
+  return readLines(chunks,()=>({paths}),options)
+}
+
+// Project directly in the line reader to keep one async yield per record.
+async function* readLines(chunks,setup,{strict=false,maxBytes=4194304,raw=false}={}){
+  const {paths,render,signal}=setup()
   if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>4194304||
     !Array.isArray(paths)||typeof strict!=='boolean')throw RangeError('Invalid streaming options')
   run('',...paths)
   if(typeof raw!=='boolean')throw TypeError('Invalid raw option')
-  const compiled=raw?api.compile(paths):null
-  const buf=new Uint8Array(maxBytes)
   const decode=new TextDecoder('utf-8',{fatal:true})
-  let used=0,over=false,line=0
-  function finish(){
+  let buf,used=0,over=false,line=0
+  const reader=raw?api.compile(paths).openBytes(maxBytes):null
+  const scratch=render?{tokens:new Array(paths.length)}:undefined
+  function finish(doc){
+    signal?.throwIfAborted()
     line++
     let reason=over?'record too large':null
-    let text
-    if(!over){
-      try{text=decode.decode(buf.subarray(0,used))}catch{reason='invalid UTF-8'}
-    }
     used=0
     over=false
     if(!reason){
-      if(!text.trim())return null
-      if(compiled){
-        try{
-          const cells=compiled(text)
-          return {line,tokens:cells.map(c=>c.raw),status:cells.map(c=>c.status)}
-        }catch(error){if(!(error instanceof SyntaxError))throw error}
-      }else{
-        const result=run(text,...paths)
-        if(result.records.length)return {line,tokens:result.records[0].tokens}
+      if(reader){
+        if(doc[0]===239&&doc[1]===187&&doc[2]===191)doc=doc.subarray(3)
+        if(!doc.length)return null
+        const result=reader.read(doc,scratch)
+        if(result)return render?render(line,result.tokens):{line,tokens:result.tokens,status:result.status}
       }
-      reason='invalid JSON'
+      let text
+      try{text=decode.decode(doc)}catch{reason='invalid UTF-8'}
+      if(!reason){
+        if(!text.trim())return null
+        if(!reader){
+          const result=run(text,...paths)
+          if(result.records.length)return {line,tokens:result.records[0].tokens}
+        }
+        reason='invalid JSON'
+      }
     }
     if(strict)throw Error('Line '+line+': '+reason)
     return {line,error:reason}
   }
-  for await(const chunk of chunks){
-    if(!(chunk instanceof Uint8Array))throw TypeError('Expected UTF-8 bytes')
-    for(const b of chunk){
-      if(b===10){const row=finish();if(row)yield row}
-      else if(used===maxBytes)over=true
-      else buf[used++]=b
+  try{
+    for await(const chunk of chunks){
+      if(!(chunk instanceof Uint8Array))throw TypeError('Expected UTF-8 bytes')
+      let start=0
+      while(start<chunk.length){
+        const newline=chunk.indexOf(10,start)
+        const end=newline<0?chunk.length:newline
+        const length=end-start
+        if(used+length>maxBytes)over=true
+        if(!over&&(used||newline<0)){
+          buf??=new Uint8Array(maxBytes)
+          buf.set(chunk.subarray(start,end),used)
+          used+=length
+        }
+        if(newline<0)break
+        const row=finish(over?null:used?buf.subarray(0,used):chunk.subarray(start,end))
+        if(row)yield row
+        start=end+1
+      }
     }
-  }
-  if(over||used){const row=finish();if(row)yield row}
+    if(over||used){const row=finish(over?null:buf.subarray(0,used));if(row)yield row}
+  }finally{reader?.close()}
 }
 
 // Render selected raw tokens without parsing numbers through a JS double.
@@ -170,13 +191,17 @@ export async function auditStream(chunks,paths,{maxBytes=4194304,samples=5,signa
 }
 
 // A schema transition can temporarily expose either the old or new pointer.
-export async function* coalesceStream(chunks,mapping,
-    {skipNull=false,conflict='first',missing='null',signal,...options}={}){
+export function coalesceStream(chunks,mapping,options={}){
+  return readLines(chunks,()=>coalescer(mapping,options),{...options,raw:true})
+}
+
+function coalescer(mapping,{skipNull=false,conflict='first',missing='null',signal,strict=false}){
   if(!mapping||typeof mapping!=='object'||Array.isArray(mapping)||
      typeof skipNull!=='boolean'||!['first','reject'].includes(conflict)||
      !['omit','reject','null'].includes(missing))throw TypeError('Invalid coalescing options')
   const names=Object.keys(mapping)
   if(!names.length||names.length>32)throw RangeError('Use 1 to 32 output fields')
+  const prefixes=names.map(name=>JSON.stringify(name)+':')
   const keys=new Map(),paths=[]
   const plan=names.map(name=>{
     const choices=mapping[name]
@@ -189,27 +214,38 @@ export async function* coalesceStream(chunks,mapping,
   })
   if(paths.length>32)throw RangeError('Use at most 32 distinct pointers')
   signal?.throwIfAborted()
-  for await(const item of stream(chunks,paths,{...options,raw:true})){
-    signal?.throwIfAborted()
-    if(item.error){yield item;continue}
-    const fields=[],issues=[],sources=[]
-    let bytes=0
-    for(const [i,name] of names.entries()){
-      const matches=plan[i].filter(j=>item.tokens[j]!==null&&(!skipNull||item.tokens[j]!=='null'))
-      const j=matches[0]
-      sources.push(j===undefined?null:paths[j])
-      if(j===undefined&&missing==='reject')issues.push({name,reason:'missing'})
-      if(conflict==='reject'&&matches.some(k=>item.tokens[k]!==item.tokens[j]))
-        issues.push({name,reason:'conflict'})
-      if(j===undefined&&missing==='omit')continue
-      const field=JSON.stringify(name)+':'+(item.tokens[j]??'null').replaceAll('\r',' ')
-      bytes+=new TextEncoder().encode(field).length+1
-      if(bytes>33554430)throw RangeError('Projected line exceeds 32 MiB')
-      fields.push(field)
+  return {paths,signal,render(line,tokens){
+    const issues=[],sources=new Array(names.length)
+    let json='{',comma=''
+    for(let i=0;i<names.length;i++){
+      const choices=plan[i]
+      let chosen=-1,collision=false
+      for(let k=0;k<choices.length;k++){
+        const j=choices[k],value=tokens[j]
+        if(value===null||(skipNull&&value==='null'))continue
+        if(chosen<0){
+          chosen=j
+          if(conflict==='first')break
+        }else if(value!==tokens[chosen])collision=true
+      }
+      sources[i]=chosen<0?null:paths[chosen]
+      if(collision)issues.push({name:names[i],reason:'conflict'})
+      if(chosen<0){
+        if(missing==='reject')issues.push({name:names[i],reason:'missing'})
+        if(missing==='omit')continue
+      }
+      const token=chosen<0?'null':tokens[chosen]
+      json+=comma+prefixes[i]+(token.includes('\r')?token.replaceAll('\r',' '):token)
+      comma=','
+      if(json.length>33554430)throw RangeError('Projected line exceeds 32 MiB')
     }
+    // Three bytes per UTF-16 code unit is a conservative upper bound.
+    if(json.length>11184810&&new TextEncoder().encode(json).length>33554430)
+      throw RangeError('Projected line exceeds 32 MiB')
     if(issues.length){
-      if(options.strict)throw Error('Field migration failed at line '+item.line)
-      yield {line:item.line,error:'field migration',issues}
-    }else yield {line:item.line,json:'{'+fields.join(',')+'}',sources}
-  }
+      if(strict)throw Error('Field migration failed at line '+line)
+      return {line,error:'field migration',issues}
+    }
+    return {line,json:json+'}',sources}
+  }}
 }

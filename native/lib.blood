@@ -130,10 +130,195 @@ priv fn valid_document(src: [u8]) -> bool fails { std.json.Bad } {
     check.at_end()
 }
 
+// A flat parent/edge plan lets us dispatch requested members while parsing.
+// Return zero for unsupported input and retry with the general Cursor reader.
+// This path never accepts a partial document or skips validation of unselected fields.
+@inline(always)
+priv fn spaces(src: [u8], start: u64) -> u64 {
+    let p = start
+    while p < src.len {
+        let c = src[p]
+        if c != 32 && c != 9 && c != 10 && c != 13 { break }
+        p += 1
+    }
+    p
+}
+
+@inline(always)
+priv fn quoted_end(src: [u8], start: u64) -> u64 {
+    let p = start+1
+    while p+32 <= src.len {
+        let block = std.simd.u8x32.load_slice(src,p)
+        let quotes = std.simd.boolx32.bitmask(block == std.simd.u8x32.splat(34))
+        let escape = std.simd.boolx32.bitmask(block == std.simd.u8x32.splat(92))
+        let control = std.simd.boolx32.bitmask(block < std.simd.u8x32.splat(32))
+        let special = (quotes | escape | control).to_u64()
+        if special != 0 {
+            let at = p+special.trailing_zeros()
+            return if src[at] == 34 { at+1 } else { 0 }
+        }
+        p += 32
+    }
+    while p < src.len {
+        let c = src[p]
+        if c == 34 { return p+1 }
+        if c < 32 || c == 92 { return 0 }
+        p += 1
+    }
+    0
+}
+
+@inline(always)
+priv fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+priv fn scalar_end(src: [u8], start: u64) -> u64 {
+    let p = start
+    let c = src[p]
+    if c == 34 { return quoted_end(src,p) }
+    if c == 110 && p+4 <= src.len && src[p+1] == 117 && src[p+2] == 108 && src[p+3] == 108 { return p+4 }
+    if c == 116 && p+4 <= src.len && src[p+1] == 114 && src[p+2] == 117 && src[p+3] == 101 { return p+4 }
+    if c == 102 && p+5 <= src.len && src[p+1] == 97 && src[p+2] == 108 && src[p+3] == 115 && src[p+4] == 101 { return p+5 }
+    if c == 45 { p += 1 }
+    if p >= src.len || !digit(src[p]) { return 0 }
+    if src[p] == 48 { p += 1 }
+    else { while p < src.len && digit(src[p]) { p += 1 } }
+    if p < src.len && src[p] == 46 {
+        p += 1
+        if p == src.len || !digit(src[p]) { return 0 }
+        while p < src.len && digit(src[p]) { p += 1 }
+    }
+    if p < src.len && (src[p] == 101 || src[p] == 69) {
+        p += 1
+        if p < src.len && (src[p] == 43 || src[p] == 45) { p += 1 }
+        if p == src.len || !digit(src[p]) { return 0 }
+        while p < src.len && digit(src[p]) { p += 1 }
+    }
+    p
+}
+
+@inline(always)
+priv fn match_key(key: [u8], parent: i32, paths: [u8], plan: [i32], spans: [i32]) -> i32 {
+    let from: u64 = 0
+    for i in 0..plan.len/2 {
+        let stop = plan[2*i+1].to_u64()
+        if plan[2*i] == parent && stop-from == key.len+1 && spans[2*i] < 0 {
+            let j: u64 = 0
+            while j < key.len && paths[from+1+j] == key[j] { j += 1 }
+            if j == key.len { return i.to_i32() }
+        }
+        from = stop
+    }
+    -2
+}
+
+priv fn walk(src: [u8], start: u64, parent: i32, level: u64,
+             paths: [u8], plan: [i32], mut spans: [i32]) -> u64 {
+    if start >= src.len || level > 24 { return 0 }
+    let object = src[start] == 123
+    let array = src[start] == 91
+    // Non-object parents with requested children require index and error
+    // semantics from the general reader.
+    if !object && parent != -2 {
+        for i in 0..plan.len/2 {
+            if plan[2*i] == parent { return 0 }
+        }
+    }
+    if !object && !array { return scalar_end(src,start) }
+    let close: u8 = if object { 125 } else { 93 }
+    let p = spaces(src,start+1)
+    if p < src.len && src[p] == close { return p+1 }
+    while p < src.len {
+        let node: i32 = -2
+        if object {
+            if src[p] != 34 { return 0 }
+            let stop = quoted_end(src,p)
+            if stop == 0 { return 0 }
+            if parent != -2 { node = match_key(src[p+1..stop-1],parent,paths,plan,spans) }
+            p = spaces(src,stop)
+            if p == src.len || src[p] != 58 { return 0 }
+            p = spaces(src,p+1)
+        }
+        if p == src.len { return 0 }
+        let lo = p
+        if src[p] == 123 || src[p] == 91 {
+            p = walk(src,p,node,level+1,paths,plan,mut spans)
+        } else {
+            p = scalar_end(src,p)
+        }
+        if p == 0 { return 0 }
+        if node >= 0 {
+            let at = 2*node.to_u64()
+            spans[at] = lo.to_i32()
+            spans[at+1] = p.to_i32()
+        }
+        p = spaces(src,p)
+        if p == src.len { return 0 }
+        if src[p] == close { return p+1 }
+        if src[p] != 44 { return 0 }
+        p = spaces(src,p+1)
+    }
+    0
+}
+
+priv fn plain_project(src: [u8], paths: [u8], plan: [i32], mut spans: [i32]) -> bool {
+    // Keep dispatch bounded for very large plans. Empty edges, escaped
+    // tokens, and caller-supplied duplicate edges retain legacy behavior.
+    if plan.len > 64 || paths.len > 4096 { return false }
+    let at: u64 = 0
+    for i in 0..plan.len/2 {
+        let parent = plan[2*i]
+        let stop = plan[2*i+1]
+        if parent < -1 || parent >= i.to_i32() || stop <= 0 ||
+           stop.to_u64() <= at || stop.to_u64() > paths.len || paths[at] != 47 { return false }
+        for k in at+1..stop.to_u64() {
+            if paths[k] == 126 || paths[k] == 47 { return false }
+        }
+        let prev: u64 = 0
+        for j in 0..i {
+            let right = plan[j*2+1].to_u64()
+            if plan[j*2] == parent && right-prev == stop.to_u64()-at {
+                let k: u64 = 0
+                while k < right-prev && paths[prev+k] == paths[at+k] { k += 1 }
+                if k == right-prev { return false }
+            }
+            prev = right
+        }
+        at = stop.to_u64()
+    }
+    if at != paths.len || !std.bytes.is_valid_utf8(paths) { return false }
+    for i in 0..plan.len { spans[i] = -1 }
+    let end = walk(src,spaces(src,0),-1,0,paths,plan,mut spans)
+    if end == 0 || spaces(src,end) != src.len { return false }
+    // A requested child of a scalar gets the original per-pointer error code.
+    for i in 0..plan.len/2 {
+        let parent = plan[2*i]
+        if parent >= 0 {
+            let lo = spans[2*parent.to_u64()]
+            if lo >= 0 && src[lo.to_u64()] != 123 { return false }
+        }
+    }
+    true
+}
+
+// ASCII needs no scalar UTF-8 decoding. Validate the entire source with
+// the standard validator if any high bit occurs, including a block boundary.
+priv fn valid_source(src: [u8]) -> bool {
+    let count = src.len/32
+    for k in 0..count {
+        let block = std.simd.u8x32.load_slice(src,32*k)
+        if std.simd.boolx32.any(block > 127) { return std.bytes.is_valid_utf8(src) }
+    }
+    for i in count*32..src.len {
+        if src[i] > 127 { return std.bytes.is_valid_utf8(src) }
+    }
+    true
+}
+
 @export("js_project")
 pub fn project(src: [u8], paths: [u8], plan: [i32], mut spans: [i32]) -> i32 {
     if src.len == 0 || src.len > 4194304 || paths.len > 524288 || plan.len%2 != 0 ||
-       plan.len > 8192 || spans.len < plan.len || !std.bytes.is_valid_utf8(src) { return -1 }
+       plan.len > 8192 || spans.len < plan.len || !valid_source(src) { return -1 }
+    if plain_project(src,paths,plan,mut spans) { return (plan.len/2).to_i32() }
     let ok = try { valid_document(src)? } catch {
         std.json.Bad { at: _, field: _, expected: _, found: _ } => false
     }

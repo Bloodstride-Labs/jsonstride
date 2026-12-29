@@ -132,3 +132,9 @@ for await (const row of coalesceStream(chunks, {id:['/v2/id','/id']}, {conflict:
 ~~~
 
 Explicit null wins over later candidates by default. Use skipNull to fall through instead. Missing outputs can use null, omit or reject. Reject mode for conflicts compares raw token spellings, so 1 and 1.0 differ. The sources array names the selected pointer for each output in mapping order. Numbers retain their original digits. Set strict to throw on a rejected line. An AbortSignal can stop consumption between records.
+
+## Streaming projection and fallback behavior
+
+The Blood kernel resolves requested object members during a single validated traversal for simple plans of up to 32 edges and 4 KiB of pointer bytes. It uses SIMD to scan strings and detect non-ASCII input. Raw token spelling and UTF-8 byte positions are preserved. Escaped strings, requested array elements, deep containers, larger plans and encoded pointer escapes can use the general cursor. Unselected fields must still be valid JSON.
+
+Raw streaming projections reuse a WebAssembly arena and a compiled path plan. The line reader copies split records into a bounded buffer and skips oversized records up to the next newline. The public stream closes the arena on completion, error or early return. Direct callers using compile(paths).openBytes(maxBytes) must close the returned reader in a finally block. Its read method takes a Uint8Array, returns tokens and status arrays, and returns null on invalid input.
