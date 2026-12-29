@@ -119,3 +119,16 @@ From the workflow entry point, iterate `validateStream(chunks,[{path:'/id',type:
 ## Audit NDJSON field drift
 
 Use `await auditStream(chunks,['/id','/user/name'],{samples:5})` from the workflow entry point. One compiled Blood pointer plan drives the feed. Each field reports missing and null counts separately, token kinds, the first non-null type change and bounded missing-line samples. Invalid records have separate rejection counts. Blank lines are ignored but physical line numbers remain intact. No source field values appear in the report.
+
+## Read two versions of a log schema together
+
+Import coalesceStream from the workflow module. Map each output to an ordered list of JSON Pointers. A compiled Blood projection reads up to 32 distinct paths per record.
+
+~~~js
+for await (const row of coalesceStream(chunks, {id:['/v2/id','/id']}, {conflict:'reject'})) {
+  if (row.error) console.warn(row.line, row.error)
+  else console.log(row.json, row.sources)
+}
+~~~
+
+Explicit null wins over later candidates by default. Use skipNull to fall through instead. Missing outputs can use null, omit or reject. Reject mode for conflicts compares raw token spellings, so 1 and 1.0 differ. The sources array names the selected pointer for each output in mapping order. Numbers retain their original digits. Set strict to throw on a rejected line. An AbortSignal can stop consumption between records.
