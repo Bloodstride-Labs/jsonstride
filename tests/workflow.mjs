@@ -87,3 +87,17 @@ await import('../examples/first-run.mjs')
   await assert.rejects(collect({missing:'reject',strict:true}),/line 2/)
   await assert.rejects(collect({signal:AbortSignal.abort()}),{name:'AbortError'})
 }
+
+{
+  const input=new TextEncoder().encode('\uFEFF{"a":"東京"}\r\n  \n{"a":1e+4}\n{}\n{"a":null}')
+  for(let i=0;i<=input.length;i++){
+    const rows=await read([input.subarray(0,i),new Uint8Array(),input.subarray(i)],{raw:true,maxBytes:64})
+    assert.deepEqual(rows.map(r=>[r.line,r.tokens[0]]),[[1,'"東京"'],[3,'1e+4'],[4,null],[5,'null']])
+  }
+  const raw=await read([new TextEncoder().encode('12345\n12\n3')],{raw:true,maxBytes:2})
+  assert.equal(raw[0].error,'record too large')
+  assert.equal(raw[2].line,3)
+  const invalid=await read([Uint8Array.of(255,10,123,125)],{raw:true})
+  assert.equal(invalid[0].error,'invalid UTF-8')
+  assert.deepEqual(invalid[1].tokens,[null])
+}

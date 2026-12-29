@@ -41,3 +41,35 @@ console.log('Jsonstride checks passed')
   assert.throws(()=>lib.replace(src,[{path:'/missing',value:'1'}]))
   assert.throws(()=>lib.replace(src,[{path:'/é',value:'invalid'}]))
 }
+
+{
+  const fields=['/x','/nested/first','/nested/second','/x','/absent','/nested']
+  const project=lib.compile(fields)
+  for(let i=0;i<400;i++){
+    const object={x:i, nested:{first:'z'.repeat(i%96)+(i%5?'':'東京'),second:[i,null,true]},
+                  spare:{child:{flag:false,value:-0.125}}}
+    const text=JSON.stringify(object,null,i%3)
+    const result=project(text), bytes=new TextEncoder().encode(text)
+    for(const [k,path] of fields.entries()){
+      if(path==='/absent'){assert.equal(result[k].status,-1);continue}
+      const scalar=lib.select(text,path)
+      assert.equal(result[k].raw,scalar)
+      assert.equal(new TextDecoder().decode(bytes.slice(result[k].start,result[k].end)),scalar)
+    }
+  }
+  assert.equal(project('{"x":1,"x":2}')[0].raw,'1')
+  assert.equal(project('{"x":-0.120e+12}')[0].raw,'-0.120e+12')
+  assert.equal(project('{"x":9007199254740993}')[0].raw,'9007199254740993')
+  assert.equal(project('{"\\u0078":"\\n"}')[0].raw,'"\\n"')
+  assert.equal(project('{"nested":1}')[1].status,-3)
+  for(const bad of ['1e+','01','1.','true false','[1,]','{"a":1,}','"\\q"','"raw\nline"'])
+    assert.throws(()=>project('{"x":1,"other":'+bad+'}'),SyntaxError)
+  const stream=project.openBytes(64)
+  assert.equal(stream.read(Uint8Array.of(34,255,34)),null)
+  lib.compile(['/z'])('{"z":"'+'w'.repeat(200000)+'"}')
+  assert.equal(stream.read(new TextEncoder().encode('{"x":"👋"}')).tokens[0],'"👋"')
+  stream.close()
+  stream.close()
+  assert.throws(()=>stream.read(new Uint8Array()),/Closed/)
+}
+console.log('400 multi-field differential cases and malformed sibling checks passed')
