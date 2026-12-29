@@ -62,3 +62,6 @@ import {auditStream} from '../tools/project.mjs'
   assert.deepEqual([r.fields[0].counts.missing,r.fields[0].counts.null],[2,1])
   assert.ok(!JSON.stringify(r).includes('private'))
 }
+
+// Keep the README example executable from a fresh checkout.
+await import('../examples/first-run.mjs')

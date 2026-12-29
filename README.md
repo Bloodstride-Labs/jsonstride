@@ -4,6 +4,9 @@ Select nested values with JSON Pointer and compact JSON without rounding large i
 
 [Live example](https://bloodstride-labs.vercel.app/jsonstride) · [C header](jsonstride.h) · [Kernel](native/lib.blood) · [Contribute](CONTRIBUTING.md)
 
+**Try it offline** · [Read an exact invoice ID](examples/first-run.mjs) · [Find an open starter task](https://github.com/Bloodstride-Labs/jsonstride/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-linked%3Apr+label%3A%22good+first+issue%22)
+
+Escape a slash in a JSON Pointer and preserve integers beyond the safe JavaScript range. From this checkout with Node.js 22+, run `node examples/first-run.mjs`. Expect `9007199254740993`.
 
 **[Open the workbench · Extract fields from JSON logs](https://jsonstride.vercel.app/workbench/)**
 
