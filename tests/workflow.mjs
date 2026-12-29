@@ -65,3 +65,25 @@ import {auditStream} from '../tools/project.mjs'
 
 // Keep the README example executable from a fresh checkout.
 await import('../examples/first-run.mjs')
+
+{
+  const {coalesceStream}=await import('../tools/project.mjs')
+  const map={key:['/v2/id','/id'],place:['/city']}
+  const input=new TextEncoder().encode('{"id":9007199254740993,"city":"東京"}\n{"v2":{"id":null},"id":2}\n{"id":3,"v2":{"id":4}}\n{}\nbad')
+  async function collect(opts){
+    const out=[]
+    for await(const row of coalesceStream([input.slice(0,34),input.slice(34)],map,opts))out.push(row)
+    return out
+  }
+  const rows=await collect({missing:'omit'})
+  assert.equal(rows[0].json,'{"key":9007199254740993,"place":"東京"}')
+  assert.equal(rows[1].json,'{"key":null}')
+  assert.equal(rows[2].sources[0],'/v2/id')
+  assert.equal(rows[3].json,'{}')
+  assert.equal(rows[4].line,5)
+  const strict=await collect({conflict:'reject',skipNull:true})
+  assert.equal(strict[1].json,'{"key":2,"place":null}')
+  assert.deepEqual(strict[2].issues,[{name:'key',reason:'conflict'}])
+  await assert.rejects(collect({missing:'reject',strict:true}),/line 2/)
+  await assert.rejects(collect({signal:AbortSignal.abort()}),{name:'AbortError'})
+}

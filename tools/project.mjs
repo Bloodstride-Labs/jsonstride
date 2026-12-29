@@ -168,3 +168,48 @@ export async function auditStream(chunks,paths,{maxBytes=4194304,samples=5,signa
   }
   return {valid,rejected,failures,fields}
 }
+
+// A schema transition can temporarily expose either the old or new pointer.
+export async function* coalesceStream(chunks,mapping,
+    {skipNull=false,conflict='first',missing='null',signal,...options}={}){
+  if(!mapping||typeof mapping!=='object'||Array.isArray(mapping)||
+     typeof skipNull!=='boolean'||!['first','reject'].includes(conflict)||
+     !['omit','reject','null'].includes(missing))throw TypeError('Invalid coalescing options')
+  const names=Object.keys(mapping)
+  if(!names.length||names.length>32)throw RangeError('Use 1 to 32 output fields')
+  const keys=new Map(),paths=[]
+  const plan=names.map(name=>{
+    const choices=mapping[name]
+    if(!name||name.length>1024||!Array.isArray(choices)||!choices.length||choices.length>32)
+      throw TypeError('Use nonempty output names and pointer lists')
+    return Array.from(choices,path=>{
+      if(!keys.has(path)){keys.set(path,paths.length);paths.push(path)}
+      return keys.get(path)
+    })
+  })
+  if(paths.length>32)throw RangeError('Use at most 32 distinct pointers')
+  signal?.throwIfAborted()
+  for await(const item of stream(chunks,paths,{...options,raw:true})){
+    signal?.throwIfAborted()
+    if(item.error){yield item;continue}
+    const fields=[],issues=[],sources=[]
+    let bytes=0
+    for(const [i,name] of names.entries()){
+      const matches=plan[i].filter(j=>item.tokens[j]!==null&&(!skipNull||item.tokens[j]!=='null'))
+      const j=matches[0]
+      sources.push(j===undefined?null:paths[j])
+      if(j===undefined&&missing==='reject')issues.push({name,reason:'missing'})
+      if(conflict==='reject'&&matches.some(k=>item.tokens[k]!==item.tokens[j]))
+        issues.push({name,reason:'conflict'})
+      if(j===undefined&&missing==='omit')continue
+      const field=JSON.stringify(name)+':'+(item.tokens[j]??'null').replaceAll('\r',' ')
+      bytes+=new TextEncoder().encode(field).length+1
+      if(bytes>33554430)throw RangeError('Projected line exceeds 32 MiB')
+      fields.push(field)
+    }
+    if(issues.length){
+      if(options.strict)throw Error('Field migration failed at line '+item.line)
+      yield {line:item.line,error:'field migration',issues}
+    }else yield {line:item.line,json:'{'+fields.join(',')+'}',sources}
+  }
+}
